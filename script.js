@@ -70,6 +70,10 @@ let data = { categories: {
 let currentPath = [];
 let activeTab = 'categories';
 
+// Filtre des objectifs : 'all' | 'todo' | 'done' (réinitialisé à chaque changement de nœud)
+let objectiveFilter = 'all';
+let filterPathKey = null;
+
 // État d'ouverture du menu (nœuds ouverts/fermés à la main)
 const uiExpanded = new Set();
 const uiCollapsed = new Set();
@@ -565,6 +569,21 @@ function renderNodeView() {
     ).join('<span class="crumb-sep">›</span>');
 
     const main = document.querySelector('.main');
+    // Réinitialise le filtre quand on change de nœud
+    const k = pathKey(path);
+    if (filterPathKey !== k) { filterPathKey = k; objectiveFilter = 'all'; }
+
+    const doneCount = node.objectives.filter(o => o.completed).length;
+    const todoCount = node.objectives.length - doneCount;
+    const filterLabel = { all: 'Tous', todo: 'À faire', done: 'Terminés' };
+    const filtersHTML = node.objectives.length > 0 ? `
+        <div class="objective-filters" id="objective-filters">
+            ${Object.entries(filterLabel).map(([value, label]) => {
+                const n = value === 'all' ? node.objectives.length : (value === 'todo' ? todoCount : doneCount);
+                return `<button class="filter-btn${objectiveFilter === value ? ' active' : ''}" data-filter="${value}">${label} (${n})</button>`;
+            }).join('')}
+        </div>` : '';
+
     main.innerHTML = headerHTML(`<span class="crumbs">${crumbs}</span>`, { back: true }) + `
         <div class="category-toolbar">
             <button class="btn btn-primary" id="btn-new-objective" title="Créer un nouvel objectif">+ Objectif</button>
@@ -573,6 +592,7 @@ function renderNodeView() {
         <h3 class="section-title">Sous-catégories <span class="section-count">${childrenNames.length}</span></h3>
         <div class="subcategories-summary" id="children-summary"></div>
         <h3 class="section-title">Objectifs <span class="section-count">${node.objectives.length}</span></h3>
+        ${filtersHTML}
         <div class="objectives" id="objectives"></div>`;
 
     // ---- Cartes des sous-catégories enfants ----
@@ -609,9 +629,17 @@ function renderNodeView() {
     }
     if (childrenNames.length === 0) childrenSummary.style.display = 'none';
 
-    // ---- Objectifs (titre + description) ----
+    // ---- Objectifs (titre + description), avec filtre Tous / À faire / Terminés ----
     const list = document.getElementById('objectives');
-    node.objectives.forEach((objective, index) => {
+    const visibleIndexes = node.objectives
+        .map((o, i) => ({ o, i }))
+        .filter(({ o }) =>
+            objectiveFilter === 'all' ||
+            (objectiveFilter === 'todo' && !o.completed) ||
+            (objectiveFilter === 'done' && o.completed)
+        );
+
+    visibleIndexes.forEach(({ o: objective, i: index }) => {
         const el = document.createElement('div');
         el.className = `objective ${objective.completed ? 'completed' : ''}`;
         const imageHTML = objective.image
@@ -620,8 +648,9 @@ function renderNodeView() {
         const descHTML = objective.description
             ? `<span class="objective-desc">${escapeHtml(objective.description)}</span>`
             : '';
-        const canMoveUp = index > 0;
-        const canMoveDown = index < node.objectives.length - 1;
+        const unfiltered = visibleIndexes.length === node.objectives.length;
+        const canMoveUp = unfiltered && index > 0;
+        const canMoveDown = unfiltered && index < node.objectives.length - 1;
         el.innerHTML = `
             ${imageHTML}
             <div class="objective-text">
@@ -647,7 +676,22 @@ function renderNodeView() {
         el.querySelector('.edit').addEventListener('click', () => editObjective(path, index));
         list.appendChild(el);
     });
-    if (node.objectives.length === 0) list.style.display = 'none';
+    if (visibleIndexes.length === 0) {
+        const empty = document.createElement('p');
+        empty.className = 'objectives-empty';
+        empty.textContent = node.objectives.length === 0
+            ? 'Aucun objectif ici pour le moment.'
+            : 'Aucun objectif ne correspond à ce filtre.';
+        list.appendChild(empty);
+    }
+
+    // ---- Boutons du filtre ----
+    main.querySelectorAll('.filter-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            objectiveFilter = btn.dataset.filter;
+            renderNodeView();
+        });
+    });
 
     // ---- Boutons de la vue ----
     document.getElementById('back-btn').addEventListener('click', () => {
