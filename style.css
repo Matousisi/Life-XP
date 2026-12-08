@@ -167,11 +167,36 @@ body {
     flex: 1;
 }
 
-/* Niveaux imbriqués du menu : indentation + texte plus petit */
-.category.nested { margin-left: 6px; margin-bottom: 6px; }
-.category.nested .category-header h3 { font-size: 0.85em; }
+/* Niveaux imbriqués du menu : lignes simples indentées, sans
+   cartes imbriquées (plus lisible, moins d'effet "puce empilée") */
+.category.nested {
+    margin: 0;
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    overflow: visible;
+    box-shadow: none;
+}
+
+.category.nested .category-header {
+    padding: 7px 8px 7px 14px;
+    border-radius: 8px;
+}
+
+.category.nested .category-header.selected {
+    box-shadow: inset 2px 0 0 var(--accent);
+    background: var(--bg-elevated-2);
+}
+
+.category.nested .category-header h3 { font-size: 0.85em; font-weight: 400; }
 .category.nested .icon { font-size: 0.65em; }
 .category.nested .icon-btn { font-size: 0.75em; }
+
+/* Zone cliquable de la flèche plus large : replier est plus facile */
+.category-header .icon {
+    padding: 4px 6px;
+    margin: -4px -2px;
+}
 
 .header-actions { display: flex; gap: 4px; align-items: center; flex-shrink: 0; }
 
@@ -187,8 +212,9 @@ body {
 
 .subcategories {
     display: none;
-    padding: 4px 8px 8px 14px;
-    border-top: 1px solid var(--border);
+    padding: 2px 4px 6px 10px;
+    margin: 0 2px 4px 10px;
+    border-left: 2px solid rgba(139, 92, 246, 0.25);
     animation: fadeIn 0.25s ease;
 }
 
@@ -650,7 +676,52 @@ textarea:focus {
 }
 
 /* Badge signalant une sous-catégorie qui contient elle-même des sous-catégories */
-.subtree-badge { font-size: 0.75em; opacity: 0.7; }
+/* Badge "nombre de sous-catégories" à côté du titre d'une carte */
+.subtree-badge {
+    display: inline-block;
+    font-size: 0.68em;
+    font-weight: 600;
+    line-height: 1;
+    padding: 3px 7px;
+    margin-left: 4px;
+    vertical-align: 2px;
+    border-radius: 999px;
+    color: var(--text-secondary);
+    background: var(--bg-elevated-2);
+    border: 1px solid var(--border);
+}
+
+/* Commentaire d'une catégorie ou sous-catégorie (liens cliquables) */
+.node-note {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-left: 3px solid rgba(34, 211, 238, 0.55);
+    border-radius: 10px;
+    padding: 10px 14px;
+    margin-bottom: 14px;
+    color: var(--text-secondary);
+    font-size: 0.9em;
+    line-height: 1.5;
+    word-break: break-word;
+}
+
+.node-note a {
+    color: var(--accent);
+    text-decoration: none;
+}
+
+.node-note a:hover { text-decoration: underline; }
+
+/* Liste déroulante dans les modales (déplacement d'objectif) */
+.modal-select {
+    width: 100%;
+    background: var(--bg-elevated-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    color: var(--text-primary);
+    padding: 10px 12px;
+    font-size: 0.95em;
+}
 
 .xp-tag {
     display: inline-block;
