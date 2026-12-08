@@ -588,6 +588,7 @@ function renderNodeView() {
         <div class="category-toolbar">
             <button class="btn btn-primary" id="btn-new-objective" title="Créer un nouvel objectif">+ Objectif</button>
             <button class="btn btn-ghost" id="btn-new-subcategory" title="Créer une nouvelle sous-catégorie">+ Sous-catégorie</button>
+            <button class="btn btn-ghost" id="btn-sort-alpha" title="Trier les objectifs par ordre alphabétique">Trier A→Z</button>
         </div>
         <h3 class="section-title">Sous-catégories <span class="section-count">${childrenNames.length}</span></h3>
         <div class="subcategories-summary" id="children-summary"></div>
@@ -649,8 +650,7 @@ function renderNodeView() {
             ? `<span class="objective-desc">${escapeHtml(objective.description)}</span>`
             : '';
         const unfiltered = visibleIndexes.length === node.objectives.length;
-        const canMoveUp = unfiltered && index > 0;
-        const canMoveDown = unfiltered && index < node.objectives.length - 1;
+        const canMove = unfiltered && node.objectives.length > 1;
         el.innerHTML = `
             ${imageHTML}
             <div class="objective-text">
@@ -662,15 +662,12 @@ function renderNodeView() {
                 ${objective.completed ? `<span class="completed-date">✅ Complété le ${escapeHtml(objective.date || '?')}</span>` : ''}
             </div>
             <div class="objective-actions">
-                ${canMoveUp ? '<button class="icon-btn move" title="Monter">▲</button>' : ''}
-                ${canMoveDown ? '<button class="icon-btn move" title="Descendre">▼</button>' : ''}
+                ${canMove ? '<button class="icon-btn move" title="Déplacer">⇅</button>' : ''}
                 <button class="icon-btn edit" title="Modifier">✏️</button>
                 <button class="icon-btn complete" title="${objective.completed ? 'Remettre en non terminé' : 'Marquer comme complété'}">${objective.completed ? '↩️' : '✅'}</button>
                 <button class="icon-btn delete" title="Supprimer">🗑️</button>
             </div>`;
-        el.querySelectorAll('.move').forEach(btn => {
-            btn.addEventListener('click', () => moveObjective(path, index, btn.textContent.trim() === '▲' ? -1 : 1));
-        });
+        el.querySelector('.move').addEventListener('click', () => openMovePad(path, index));
         el.querySelector('.complete').addEventListener('click', () => completeObjective(path, index));
         el.querySelector('.delete').addEventListener('click', () => deleteObjective(path, index));
         el.querySelector('.edit').addEventListener('click', () => editObjective(path, index));
@@ -712,6 +709,7 @@ function renderNodeView() {
     // ---- Boutons d'ajout (modales) ----
     document.getElementById('btn-new-objective').addEventListener('click', () => openObjectiveModal(path));
     document.getElementById('btn-new-subcategory').addEventListener('click', () => openSubCategoryModal(path));
+    document.getElementById('btn-sort-alpha').addEventListener('click', () => sortObjectives(path));
 
     updateXPSummary();
 }
@@ -1077,7 +1075,7 @@ async function deleteObjective(path, index) {
     toast('Objectif supprimé', 'success');
 }
 
-// Réordonne un objectif (tri manuel avec les flèches ▲▼)
+// Réordonne un objectif (déplacement d'une ou plusieurs lignes)
 async function moveObjective(path, index, direction) {
     const node = getNode(path);
     if (!node) return;
@@ -1088,6 +1086,76 @@ async function moveObjective(path, index, direction) {
     node.objectives.splice(newIndex, 0, objective);
     await saveData();
     renderNodeView();
+}
+
+// Pad de déplacement : choisit le sens (▲ / ▼) et le nombre de lignes
+async function openMovePad(path, index) {
+    const node = getNode(path);
+    if (!node) return;
+    const objective = node.objectives[index];
+    const total = node.objectives.length;
+    const maxUp = index;                    // positions disponibles vers le haut
+    const maxDown = total - 1 - index;      // positions disponibles vers le bas
+    const maxSteps = Math.max(maxUp, maxDown);
+    if (maxSteps === 0) { toast('Cet objectif est déjà à sa place.', 'info'); return; }
+
+    // Sens choisi par les boutons ▲ / ▼ du pad (▲ par défaut)
+    let direction = 'up';
+
+    const result = await showModal({
+        title: 'Déplacer l\'objectif',
+        bodyHTML: `
+            <p class="move-pad-info">« ${escapeHtml(objective.name)} » — position ${index + 1} sur ${total}</p>
+            <div class="move-pad">
+                <button class="move-pad-btn" id="mp-up" title="Monter">▲</button>
+                <input type="number" id="mp-steps" value="1" min="1" max="${maxSteps}">
+                <button class="move-pad-btn" id="mp-down" title="Descendre">▼</button>
+            </div>
+            <label>Lignes de déplacement (de 1 à ${maxSteps})</label>`,
+        confirmText: 'Déplacer',
+        onConfirm: () => {
+            const steps = parseInt(document.getElementById('mp-steps').value, 10);
+            if (isNaN(steps) || steps < 1 || steps > maxSteps) {
+                toast(`Nombre de lignes invalide : entre 1 et ${maxSteps}.`, 'error');
+                return false;
+            }
+            return direction === 'up' ? -steps : steps;
+        },
+        onMount: (box) => {
+            const upBtn = box.querySelector('#mp-up');
+            const downBtn = box.querySelector('#mp-down');
+            upBtn.addEventListener('click', () => {
+                direction = 'up';
+                upBtn.classList.add('active');
+                downBtn.classList.remove('active');
+            });
+            downBtn.addEventListener('click', () => {
+                direction = 'down';
+                downBtn.classList.add('active');
+                upBtn.classList.remove('active');
+            });
+            if (maxDown === 0) downBtn.disabled = true;
+            if (maxUp === 0) { upBtn.disabled = true; downBtn.click(); }
+        }
+    });
+    if (result === null || result === undefined) return;
+
+    await moveObjective(path, index, result);
+    toast('Objectif déplacé', 'success');
+}
+
+// Trie les objectifs du nœud courant par ordre alphabétique
+async function sortObjectives(path) {
+    const node = getNode(path);
+    if (!node) return;
+    if (node.objectives.length < 2) { toast('Il faut au moins deux objectifs pour trier.', 'info'); return; }
+
+    const collator = new Intl.Collator('fr', { sensitivity: 'base', numeric: true });
+    node.objectives.sort((a, b) => collator.compare(a.name, b.name));
+    objectiveFilter = 'all'; // le tri modifie l'ordre : on revient sur la liste complète
+    await saveData();
+    renderNodeView();
+    toast('Objectifs triés de A à Z', 'success');
 }
 
 // ============================================================
