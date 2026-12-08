@@ -87,8 +87,13 @@ function escapeHtml(str) {
     ));
 }
 
+// Échappe puis transforme les URLs en liens cliquables (pour les commentaires)
+function linkifyHTML(str) {
+    return escapeHtml(str).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+}
+
 function newEmptyNode() {
-    return { image: null, objectives: [], children: {} };
+    return { image: null, note: null, objectives: [], children: {} };
 }
 
 // Renvoie le nœud correspondant à un chemin ["Catégorie", "Sous", "Sous-sous"]
@@ -144,6 +149,7 @@ function migrateNode(node) {
     if (node && Array.isArray(node.objectives) && node.children && typeof node.children === 'object') {
         node.objectives = migrateObjectives(node.objectives);
         if (!('image' in node)) node.image = null;
+        if (!('note' in node)) node.note = null;
         for (const [k, v] of Object.entries(node.children)) node.children[k] = migrateNode(v);
         return node;
     }
@@ -584,7 +590,11 @@ function renderNodeView() {
             }).join('')}
         </div>` : '';
 
+    // Commentaire du nœud (affiché sous l'en-tête, liens cliquables)
+    const noteHTML = node.note ? `<div class="node-note">${linkifyHTML(node.note)}</div>` : '';
+
     main.innerHTML = headerHTML(`<span class="crumbs">${crumbs}</span>`, { back: true }) + `
+        ${noteHTML}
         <div class="category-toolbar">
             <button class="btn btn-primary" id="btn-new-objective" title="Créer un nouvel objectif">+ Objectif</button>
             <button class="btn btn-ghost" id="btn-new-subcategory" title="Créer une nouvelle sous-catégorie">+ Sous-catégorie</button>
@@ -607,7 +617,7 @@ function renderNodeView() {
         card.className = 'subcategory-card';
         card.innerHTML = `
             <div class="subcategory-card-head">
-                <h4>${escapeHtml(childName)}${hasSubChildren ? ' <span class="subtree-badge">📂</span>' : ''}</h4>
+                <h4>${escapeHtml(childName)}${hasSubChildren ? ` <span class="subtree-badge">${Object.keys(child.children).length}</span>` : ''}</h4>
                 <div class="header-actions">
                     <button class="icon-btn edit" title="Renommer">✏️</button>
                     <button class="icon-btn delete" title="Supprimer">🗑️</button>
@@ -663,11 +673,13 @@ function renderNodeView() {
             </div>
             <div class="objective-actions">
                 ${canMove ? '<button class="icon-btn move" title="Déplacer">⇅</button>' : ''}
+                <button class="icon-btn move-to" title="Déplacer vers une autre catégorie">↗</button>
                 <button class="icon-btn edit" title="Modifier">✏️</button>
                 <button class="icon-btn complete" title="${objective.completed ? 'Remettre en non terminé' : 'Marquer comme complété'}">${objective.completed ? '↩️' : '✅'}</button>
                 <button class="icon-btn delete" title="Supprimer">🗑️</button>
             </div>`;
         el.querySelector('.move').addEventListener('click', () => openMovePad(path, index));
+        el.querySelector('.move-to').addEventListener('click', () => moveObjectiveTo(path, index));
         el.querySelector('.complete').addEventListener('click', () => completeObjective(path, index));
         el.querySelector('.delete').addEventListener('click', () => deleteObjective(path, index));
         el.querySelector('.edit').addEventListener('click', () => editObjective(path, index));
@@ -816,8 +828,9 @@ function renderSidebarNode(name, path, depth, parentEl) {
     });
 
     wrap.appendChild(header);
-    // Uniquement s'il y a des enfants : évite le bloc vide sous le nom
-    if (hasChildren) {
+    // Les enfants ne sont rendus QUE si le nœud est déplié :
+    // le repliage est donc réel (rien de caché au CSS), et léger.
+    if (hasChildren && expanded) {
         const childrenWrap = document.createElement('div');
         childrenWrap.className = 'subcategories';
         for (const childName of Object.keys(node.children)) {
@@ -874,6 +887,8 @@ async function editNodeModal(path) {
         bodyHTML: `
             <label>Nom</label>
             <input type="text" id="edit-node-name" value="${escapeHtml(oldName)}" maxlength="50">
+            <label>Commentaire (optionnel, les liens deviennent cliquables)</label>
+            <textarea id="edit-node-note" maxlength="1000" placeholder="Ex. : https://liste-des-musees.fr/paris">${escapeHtml(node.note || '')}</textarea>
             ${isCategory ? `
                 <label>Nouvelle image (depuis ton appareil)</label>
                 <input type="file" id="modal-file" accept="image/*">
@@ -882,6 +897,7 @@ async function editNodeModal(path) {
         confirmText: 'Enregistrer',
         onConfirm: async () => {
             const name = document.getElementById('edit-node-name').value.trim();
+            const note = document.getElementById('edit-node-note').value.trim() || null;
             if (!name) { toast('Le nom ne peut pas être vide.', 'error'); return false; }
 
             const parent = isCategory ? data.categories : getNode(path.slice(0, -1)).children;
@@ -899,10 +915,14 @@ async function editNodeModal(path) {
                     return false;
                 }
             }
-            return { name, image };
+            return { name, note, image };
         }
     });
     if (!result) return;
+
+    // Référence au nœud AVANT renommage (l'objet reste le même)
+    const targetNode = getNode(path);
+    targetNode.note = result.note;
 
     // Renommage (en conservant l'ordre des éléments)
     if (result.name !== oldName) {
@@ -1142,6 +1162,54 @@ async function openMovePad(path, index) {
 
     await moveObjective(path, index, result);
     toast('Objectif déplacé', 'success');
+}
+
+// Déplace un objectif vers une autre catégorie ou sous-catégorie
+async function moveObjectiveTo(path, index) {
+    const node = getNode(path);
+    if (!node) return;
+    const objective = node.objectives[index];
+
+    // Liste tous les nœuds de l'arbre (chemin + libellé indenté),
+    // en excluant le nœud actuel (déplacer vers lui-même n'a pas de sens)
+    const options = [];
+    function collect(p, label, depth) {
+        if (!samePath(p, path)) {
+            options.push({ path: p, label: ' '.repeat(depth * 4) + label });
+        }
+        const n = getNode(p);
+        for (const childName of Object.keys(n.children)) {
+            collect([...p, childName], childName, depth + 1);
+        }
+    }
+    for (const rootName of Object.keys(data.categories)) {
+        collect([rootName], rootName, 0);
+    }
+    if (options.length === 0) { toast('Crée d\'abord une autre catégorie.', 'info'); return; }
+
+    const result = await showModal({
+        title: 'Déplacer vers…',
+        bodyHTML: `
+            <p class="move-pad-info">« ${escapeHtml(objective.name)} » sera déplacé vers :</p>
+            <select id="move-target-select" class="modal-select">
+                ${options.map((opt, i) => `<option value="${i}">${escapeHtml(opt.label)}</option>`).join('')}
+            </select>`,
+        confirmText: 'Déplacer',
+        onConfirm: () => {
+            const chosen = options[Number(document.getElementById('move-target-select').value)];
+            return chosen ? chosen.path : false;
+        }
+    });
+    if (!result) return;
+
+    const target = getNode(result);
+    if (!target) return;
+    node.objectives.splice(index, 1);
+    target.objectives.push(objective);
+    await saveData();
+    renderNodeView();
+    renderSidebar();
+    toast(`« ${objective.name} » déplacé vers « ${result[result.length - 1]} »`, 'success');
 }
 
 // Trie les objectifs du nœud courant par ordre alphabétique
